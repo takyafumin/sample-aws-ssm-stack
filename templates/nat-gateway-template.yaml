@@ -1,0 +1,111 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: NAT Gateway Stack for Sample SSM Environment
+
+# ========================================
+# PARAMETERS SECTION
+# ========================================
+Parameters:
+  EnvironmentName:
+    Type: String
+    Description: Name prefix for all resources
+    Default: Sample-SSM
+    
+  VPCStackName:
+    Type: String
+    Description: Name of the VPC stack to import values from
+    Default: sample-ssm-vpc
+    
+  PublicSubnetId:
+    Type: String
+    Description: Public subnet ID for NAT Gateway placement (optional - will use export if not provided)
+    Default: ""
+    
+  PrivateRouteTableId:
+    Type: String
+    Description: Private route table ID to add NAT route (optional - will use export if not provided)  
+    Default: ""
+
+# ========================================
+# CONDITIONS SECTION
+# ========================================
+Conditions:
+  UseExportedPublicSubnet: !Equals [!Ref PublicSubnetId, ""]
+  UseExportedPrivateRouteTable: !Equals [!Ref PrivateRouteTableId, ""]
+
+# ========================================
+# RESOURCES SECTION
+# ========================================
+Resources:
+  
+  # ========================================
+  # ELASTIC IP
+  # ========================================
+  
+  # Elastic IP for NAT Gateway
+  NATGatewayEIP:
+    Type: "AWS::EC2::EIP"
+    Properties:
+      Domain: vpc
+      Tags:
+        - Key: "Name"
+          Value: !Sub "${EnvironmentName}-nat-eip"
+        - Key: "Purpose"
+          Value: "NAT Gateway"
+
+  # ========================================
+  # NAT GATEWAY
+  # ========================================
+  
+  # NAT Gateway in public subnet
+  NATGateway:
+    Type: "AWS::EC2::NatGateway"
+    Properties:
+      AllocationId: !GetAtt NATGatewayEIP.AllocationId
+      SubnetId: !If
+        - UseExportedPublicSubnet
+        - !ImportValue 
+            Fn::Sub: "${VPCStackName}-PublicSubnet-ID"
+        - !Ref PublicSubnetId
+      Tags:
+        - Key: "Name"
+          Value: !Sub "${EnvironmentName}-nat-gateway"
+        - Key: "Purpose"
+          Value: "Private subnet internet access"
+
+  # ========================================
+  # ROUTES
+  # ========================================
+  
+  # Route from private subnet to NAT Gateway
+  PrivateRouteToNAT:
+    Type: "AWS::EC2::Route"
+    Properties:
+      RouteTableId: !If
+        - UseExportedPrivateRouteTable
+        - !ImportValue
+            Fn::Sub: "${VPCStackName}-PrivateRouteTable1-ID"
+        - !Ref PrivateRouteTableId
+      DestinationCidrBlock: "0.0.0.0/0"
+      NatGatewayId: !Ref NATGateway
+      
+# ========================================
+# OUTPUTS SECTION
+# ========================================
+Outputs:
+  NATGatewayId:
+    Description: ID of the NAT Gateway
+    Value: !Ref NATGateway
+    Export:
+      Name: !Sub "${AWS::StackName}-NATGateway-ID"
+      
+  NATGatewayEIPAllocationId:
+    Description: Allocation ID of the NAT Gateway EIP
+    Value: !GetAtt NATGatewayEIP.AllocationId
+    Export:
+      Name: !Sub "${AWS::StackName}-NATGatewayEIP-AllocationId"
+      
+  NATGatewayPublicIP:
+    Description: Public IP address of the NAT Gateway
+    Value: !Ref NATGatewayEIP
+    Export:
+      Name: !Sub "${AWS::StackName}-NATGateway-PublicIP"

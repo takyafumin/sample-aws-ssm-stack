@@ -1,0 +1,615 @@
+---
+# CloudFormation Template for SSM Environment
+# This template creates a VPC with public and private subnets,
+# VPC endpoints for SSM connectivity, security groups, and IAM roles
+
+Metadata:
+  AWSToolsMetrics:
+    IaC_Generator: "arn:aws:cloudformation:ap-northeast-1:958457953221:generatedTemplate/8472f391-d807-4efb-9f25-864109d461d5"
+
+# ========================================
+# PARAMETERS SECTION
+# ========================================
+Parameters:
+  EnvironmentName:
+    Type: String
+    Description: Name prefix for all resources
+    Default: Sample-SSM
+    
+  VPCCidr:
+    Type: String
+    Description: CIDR block for VPC
+    Default: 10.0.0.0/16
+    AllowedPattern: ^(([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.){3}([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])(\/(1[6-9]|2[0-8]))$
+    
+  PublicSubnetCidr:
+    Type: String
+    Description: CIDR block for public subnet
+    Default: 10.0.0.0/20
+    
+  PrivateSubnet1Cidr:
+    Type: String
+    Description: CIDR block for private subnet 1
+    Default: 10.0.128.0/20
+    
+  PrivateSubnet2Cidr:
+    Type: String
+    Description: CIDR block for private subnet 2
+    Default: 10.0.144.0/20
+    
+  KeyPairName:
+    Type: String
+    Description: Name for the EC2 Key Pair
+    Default: sample-ssm-key
+    
+  SSHPublicKey:
+    Type: String
+    Description: SSH Public Key for EC2 Key Pair (leave empty to skip key pair creation)
+    Default: ""
+
+# ========================================
+# MAPPINGS SECTION
+# ========================================
+Mappings:
+  RegionMap:
+    us-east-1:
+      SSMServiceName: com.amazonaws.us-east-1.ssm
+      SSMMessagesServiceName: com.amazonaws.us-east-1.ssmmessages
+      EC2MessagesServiceName: com.amazonaws.us-east-1.ec2messages
+      S3ServiceName: com.amazonaws.us-east-1.s3
+    us-west-1:
+      SSMServiceName: com.amazonaws.us-west-1.ssm
+      SSMMessagesServiceName: com.amazonaws.us-west-1.ssmmessages
+      EC2MessagesServiceName: com.amazonaws.us-west-1.ec2messages
+      S3ServiceName: com.amazonaws.us-west-1.s3
+    us-west-2:
+      SSMServiceName: com.amazonaws.us-west-2.ssm
+      SSMMessagesServiceName: com.amazonaws.us-west-2.ssmmessages
+      EC2MessagesServiceName: com.amazonaws.us-west-2.ec2messages
+      S3ServiceName: com.amazonaws.us-west-2.s3
+    ap-northeast-1:
+      SSMServiceName: com.amazonaws.ap-northeast-1.ssm
+      SSMMessagesServiceName: com.amazonaws.ap-northeast-1.ssmmessages
+      EC2MessagesServiceName: com.amazonaws.ap-northeast-1.ec2messages
+      S3ServiceName: com.amazonaws.ap-northeast-1.s3
+    ap-southeast-1:
+      SSMServiceName: com.amazonaws.ap-southeast-1.ssm
+      SSMMessagesServiceName: com.amazonaws.ap-southeast-1.ssmmessages
+      EC2MessagesServiceName: com.amazonaws.ap-southeast-1.ec2messages
+      S3ServiceName: com.amazonaws.ap-southeast-1.s3
+    eu-west-1:
+      SSMServiceName: com.amazonaws.eu-west-1.ssm
+      SSMMessagesServiceName: com.amazonaws.eu-west-1.ssmmessages
+      EC2MessagesServiceName: com.amazonaws.eu-west-1.ec2messages
+      S3ServiceName: com.amazonaws.eu-west-1.s3
+
+# ========================================
+# CONDITIONS SECTION
+# ========================================
+Conditions:
+  CreateKeyPair: !Not [!Equals [!Ref SSHPublicKey, ""]]
+
+# ========================================
+# RESOURCES SECTION
+# ========================================
+Resources:
+
+  # ========================================
+  # VPC
+  # ========================================
+  
+  # Main VPC for the SSM environment
+  EC2VPC:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::EC2::VPC"
+    DeletionPolicy: "Delete"
+    Properties:
+      CidrBlock: !Ref VPCCidr
+      EnableDnsSupport: true
+      InstanceTenancy: "default"
+      EnableDnsHostnames: true
+      Tags:
+      - Value: !Sub "${EnvironmentName}-vpc"
+        Key: "Name"
+
+  # ========================================
+  # INTERNET GATEWAY
+  # ========================================
+  
+  # Internet Gateway for public subnet connectivity
+  EC2InternetGateway:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::EC2::InternetGateway"
+    DeletionPolicy: "Delete"
+    Properties:
+      Tags:
+      - Value: !Sub "${EnvironmentName}-igw"
+        Key: "Name"
+
+  # Attach Internet Gateway to VPC
+  VPCGatewayAttachment:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::EC2::VPCGatewayAttachment"
+    DeletionPolicy: "Delete"
+    Properties:
+      VpcId:
+        Ref: "EC2VPC"
+      InternetGatewayId:
+        Ref: "EC2InternetGateway"
+
+  # ========================================
+  # SUBNETS
+  # ========================================
+  
+  # Public subnet for resources that need internet access
+  PublicSubnet:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::EC2::Subnet"
+    DeletionPolicy: "Delete"
+    Properties:
+      MapPublicIpOnLaunch: false
+      EnableDns64: false
+      VpcId:
+        Ref: "EC2VPC"
+      AvailabilityZone: !Select [0, !GetAZs ""]
+      PrivateDnsNameOptionsOnLaunch:
+        EnableResourceNameDnsARecord: false
+        HostnameType: "ip-name"
+        EnableResourceNameDnsAAAARecord: false
+      CidrBlock: !Ref PublicSubnetCidr
+      Ipv6Native: false
+      Tags:
+      - Value: !Sub "${EnvironmentName}-subnet-public1"
+        Key: "Name"
+  
+  # Private subnet for EC2 instances (AZ: ap-northeast-1a)
+  PrivateSubnet1:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::EC2::Subnet"
+    DeletionPolicy: "Delete"
+    Properties:
+      MapPublicIpOnLaunch: false
+      EnableDns64: false
+      VpcId:
+        Ref: "EC2VPC"
+      AvailabilityZone: !Select [0, !GetAZs ""]
+      PrivateDnsNameOptionsOnLaunch:
+        EnableResourceNameDnsARecord: false
+        HostnameType: "ip-name"
+        EnableResourceNameDnsAAAARecord: false
+      CidrBlock: !Ref PrivateSubnet1Cidr
+      Ipv6Native: false
+      Tags:
+      - Value: !Sub "${EnvironmentName}-subnet-private1"
+        Key: "Name"
+        
+  # Private subnet 2 for redundancy (AZ: ap-northeast-1c)
+  PrivateSubnet2:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::EC2::Subnet"
+    DeletionPolicy: "Delete"
+    Properties:
+      MapPublicIpOnLaunch: false
+      EnableDns64: false
+      VpcId:
+        Ref: "EC2VPC"
+      AvailabilityZone: !Select [1, !GetAZs ""]
+      PrivateDnsNameOptionsOnLaunch:
+        EnableResourceNameDnsARecord: false
+        HostnameType: "ip-name"
+        EnableResourceNameDnsAAAARecord: false
+      CidrBlock: !Ref PrivateSubnet2Cidr
+      Ipv6Native: false
+      Tags:
+      - Value: !Sub "${EnvironmentName}-subnet-private2"
+        Key: "Name"
+
+  # ========================================
+  # ROUTE TABLES
+  # ========================================
+  
+  # Route table for public subnet
+  PublicRouteTable:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::EC2::RouteTable"
+    DeletionPolicy: "Delete"
+    Properties:
+      VpcId:
+        Ref: "EC2VPC"
+      Tags:
+      - Value: !Sub "${EnvironmentName}-rtb-public"
+        Key: "Name"
+  
+  # Route table for private subnet 1
+  PrivateRouteTable1:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::EC2::RouteTable"
+    DeletionPolicy: "Delete"
+    Properties:
+      VpcId:
+        Ref: "EC2VPC"
+      Tags:
+      - Value: !Sub "${EnvironmentName}-rtb-private1"
+        Key: "Name"
+
+  # ========================================
+  # ROUTE TABLE ASSOCIATIONS
+  # ========================================
+  
+  # Associate public subnet with public route table
+  PublicSubnetRouteTableAssociation:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::EC2::SubnetRouteTableAssociation"
+    DeletionPolicy: "Delete"
+    Properties:
+      SubnetId:
+        Ref: "PublicSubnet"
+      RouteTableId:
+        Ref: "PublicRouteTable"
+        
+  # Associate private subnet 1 with private route table
+  PrivateSubnet1RouteTableAssociation:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::EC2::SubnetRouteTableAssociation"
+    DeletionPolicy: "Delete"
+    Properties:
+      SubnetId:
+        Ref: "PrivateSubnet1"
+      RouteTableId:
+        Ref: "PrivateRouteTable1"
+        
+  # Associate private subnet 2 with private route table 1 (shared)
+  PrivateSubnet2RouteTableAssociation:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::EC2::SubnetRouteTableAssociation"
+    DeletionPolicy: "Delete"
+    Properties:
+      SubnetId:
+        Ref: "PrivateSubnet2"
+      RouteTableId:
+        Ref: "PrivateRouteTable1"
+        
+  # ========================================
+  # SECURITY GROUPS
+  # ========================================
+  
+  # Default VPC security group
+  EC2SecurityGroup:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::EC2::SecurityGroup"
+    DeletionPolicy: "Delete"
+    Properties:
+      GroupDescription: "default VPC security group"
+      GroupName: !Sub "${EnvironmentName}-default-sg"
+      VpcId:
+        Ref: "EC2VPC"
+      SecurityGroupIngress:
+      - IpProtocol: "-1"
+        FromPort: -1
+        SourceSecurityGroupId:
+          Fn::GetAtt:
+          - "EC2VPC"
+          - "DefaultSecurityGroup"
+        ToPort: -1
+        SourceSecurityGroupOwnerId: !Ref "AWS::AccountId"
+      SecurityGroupEgress:
+      - CidrIp: "0.0.0.0/0"
+        IpProtocol: "-1"
+        FromPort: -1
+        ToPort: -1
+        
+  # ========================================
+  # ROUTES
+  # ========================================
+  
+  # Route from public subnet to Internet Gateway
+  PublicRouteToInternet:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::EC2::Route"
+    DeletionPolicy: "Delete"
+    Properties:
+      RouteTableId:
+        Ref: "PublicRouteTable"
+      DestinationCidrBlock: "0.0.0.0/0"
+      GatewayId:
+        Ref: "EC2InternetGateway"
+
+      
+  # ========================================
+  # SECURITY GROUPS
+  # ========================================
+  
+  # Security group for SSM VPC endpoints
+  SSMEndpointSecurityGroup:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::EC2::SecurityGroup"
+    DeletionPolicy: "Delete"
+    Properties:
+      GroupDescription: !Sub "${EnvironmentName}-sg-for-ssm"
+      GroupName: !Sub "${EnvironmentName}-sg-for-ssm"
+      VpcId:
+        Ref: "EC2VPC"
+      SecurityGroupIngress:
+      - CidrIp:
+          Fn::GetAtt:
+          - "EC2VPC"
+          - "CidrBlock"
+        IpProtocol: "tcp"
+        FromPort: 443
+        ToPort: 443
+        
+  # Security group for database access (MySQL port 3306)
+  DatabaseSecurityGroup:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::EC2::SecurityGroup"
+    DeletionPolicy: "Delete"
+    Properties:
+      GroupDescription: !Sub "${EnvironmentName}-sg1"
+      GroupName: !Sub "${EnvironmentName}-sg1"
+      VpcId:
+        Ref: "EC2VPC"
+      SecurityGroupIngress:
+      - CidrIp:
+          Fn::GetAtt:
+          - "EC2VPC"
+          - "CidrBlock"
+        IpProtocol: "tcp"
+        Description: "connect to MySQL"
+        FromPort: 3306
+        ToPort: 3306
+      SecurityGroupEgress:
+      - CidrIp: "0.0.0.0/0"
+        IpProtocol: "-1"
+        FromPort: -1
+        ToPort: -1
+        
+  # ========================================
+  # VPC ENDPOINTS
+  # ========================================
+      
+  # VPC Endpoint for SSM Messages service
+  SSMMessagesVPCEndpoint:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::EC2::VPCEndpoint"
+    DeletionPolicy: "Delete"
+    Properties:
+      PrivateDnsEnabled: true
+      IpAddressType: "ipv4"
+      ServiceRegion: !Ref "AWS::Region"
+      DnsOptions:
+        PrivateDnsOnlyForInboundResolverEndpoint: "NotSpecified"
+        DnsRecordIpType: "ipv4"
+      ResourceConfigurationArn: ""
+      SecurityGroupIds:
+      - Ref: "SSMEndpointSecurityGroup"
+      SubnetIds:
+      - Ref: "PrivateSubnet1"
+      ServiceNetworkArn: ""
+      VpcId:
+        Ref: "EC2VPC"
+      RouteTableIds: []
+      ServiceName: !FindInMap [RegionMap, !Ref "AWS::Region", SSMMessagesServiceName]
+      PolicyDocument:
+        Statement:
+        - Resource: "*"
+          Action: "*"
+          Effect: "Allow"
+          Principal: "*"
+      VpcEndpointType: "Interface"
+      Tags:
+      - Value: !Sub "${EnvironmentName}-vpce-ssmmessages"
+        Key: "Name"
+        
+  # VPC Endpoint for S3 service (Gateway type)
+  S3VPCEndpoint:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::EC2::VPCEndpoint"
+    DeletionPolicy: "Delete"
+    Properties:
+      PrivateDnsEnabled: false
+      IpAddressType: "not-specified"
+      ServiceRegion: !Ref "AWS::Region"
+      DnsOptions:
+        PrivateDnsOnlyForInboundResolverEndpoint: "NotSpecified"
+        DnsRecordIpType: "not-specified"
+      ResourceConfigurationArn: ""
+      SecurityGroupIds: []
+      SubnetIds: []
+      ServiceNetworkArn: ""
+      VpcId:
+        Ref: "EC2VPC"
+      RouteTableIds:
+      - Ref: "PrivateRouteTable1"
+      ServiceName: !FindInMap [RegionMap, !Ref "AWS::Region", S3ServiceName]
+      PolicyDocument:
+        Version: "2008-10-17"
+        Statement:
+        - Resource: "*"
+          Action: "*"
+          Effect: "Allow"
+          Principal: "*"
+      VpcEndpointType: "Gateway"
+      Tags:
+      - Value: !Sub "${EnvironmentName}-vpce-s3"
+        Key: "Name"
+        
+  # VPC Endpoint for EC2 Messages service
+  EC2MessagesVPCEndpoint:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::EC2::VPCEndpoint"
+    DeletionPolicy: "Delete"
+    Properties:
+      PrivateDnsEnabled: true
+      IpAddressType: "ipv4"
+      ServiceRegion: !Ref "AWS::Region"
+      DnsOptions:
+        PrivateDnsOnlyForInboundResolverEndpoint: "NotSpecified"
+        DnsRecordIpType: "ipv4"
+      ResourceConfigurationArn: ""
+      SecurityGroupIds:
+      - Ref: "SSMEndpointSecurityGroup"
+      SubnetIds:
+      - Ref: "PrivateSubnet1"
+      ServiceNetworkArn: ""
+      VpcId:
+        Ref: "EC2VPC"
+      RouteTableIds: []
+      ServiceName: !FindInMap [RegionMap, !Ref "AWS::Region", EC2MessagesServiceName]
+      PolicyDocument:
+        Statement:
+        - Resource: "*"
+          Action: "*"
+          Effect: "Allow"
+          Principal: "*"
+      VpcEndpointType: "Interface"
+      Tags:
+      - Value: !Sub "${EnvironmentName}-vpce-ec2messages"
+        Key: "Name"
+        
+  # VPC Endpoint for SSM service
+  SSMVPCEndpoint:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::EC2::VPCEndpoint"
+    DeletionPolicy: "Delete"
+    Properties:
+      PrivateDnsEnabled: true
+      IpAddressType: "ipv4"
+      ServiceRegion: !Ref "AWS::Region"
+      DnsOptions:
+        PrivateDnsOnlyForInboundResolverEndpoint: "NotSpecified"
+        DnsRecordIpType: "ipv4"
+      ResourceConfigurationArn: ""
+      SecurityGroupIds:
+      - Ref: "SSMEndpointSecurityGroup"
+      SubnetIds:
+      - Ref: "PrivateSubnet1"
+      ServiceNetworkArn: ""
+      VpcId:
+        Ref: "EC2VPC"
+      RouteTableIds: []
+      ServiceName: !FindInMap [RegionMap, !Ref "AWS::Region", SSMServiceName]
+      PolicyDocument:
+        Statement:
+        - Resource: "*"
+          Action: "*"
+          Effect: "Allow"
+          Principal: "*"
+      VpcEndpointType: "Interface"
+      Tags:
+      - Value: !Sub "${EnvironmentName}-vpce-ssm"
+        Key: "Name"
+        
+  # ========================================
+  # IAM ROLES
+  # ========================================
+  
+  # IAM role for EC2 instances to access SSM
+  SSMInstanceRole:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::IAM::Role"
+    DeletionPolicy: "Delete"
+    Properties:
+      Path: "/"
+      ManagedPolicyArns:
+      - "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
+      MaxSessionDuration: 3600
+      RoleName: !Sub "${EnvironmentName}-role"
+      Description: !Sub "${EnvironmentName}-role"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+        - Action: "sts:AssumeRole"
+          Effect: "Allow"
+          Principal:
+            Service: "ec2.amazonaws.com"
+            
+  # IAM Instance Profile for EC2 instances to use SSM
+  SSMInstanceProfile:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::IAM::InstanceProfile"
+    DeletionPolicy: "Delete"
+    Properties:
+      InstanceProfileName: !Sub "${EnvironmentName}-instance-profile"
+      Path: "/"
+      Roles:
+      - Ref: "SSMInstanceRole"
+            
+  # ========================================
+  # KEY PAIRS
+  # ========================================
+  
+  # EC2 Key Pair for SSH access
+  SSMKeyPair:
+    Condition: CreateKeyPair
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::EC2::KeyPair"
+    DeletionPolicy: "Delete"
+    Properties:
+      KeyName: !Ref KeyPairName
+      KeyType: "ed25519"
+      PublicKeyMaterial: !Ref SSHPublicKey
+
+# ========================================
+# OUTPUTS SECTION
+# ========================================
+Outputs:
+  VPCId:
+    Description: ID of the created VPC
+    Value: !Ref EC2VPC
+    Export:
+      Name: !Sub "${AWS::StackName}-VPC-ID"
+      
+  VPCCidr:
+    Description: CIDR block of the VPC
+    Value: !Ref VPCCidr
+    Export:
+      Name: !Sub "${AWS::StackName}-VPC-CIDR"
+      
+  PublicSubnetId:
+    Description: ID of the public subnet
+    Value: !Ref PublicSubnet
+    Export:
+      Name: !Sub "${AWS::StackName}-PublicSubnet-ID"
+      
+  PrivateRouteTable1Id:
+    Description: ID of the first private route table
+    Value: !Ref PrivateRouteTable1
+    Export:
+      Name: !Sub "${AWS::StackName}-PrivateRouteTable1-ID"
+      
+  PrivateSubnet2Id:
+    Description: ID of the second private subnet
+    Value: !Ref PrivateSubnet2
+    Export:
+      Name: !Sub "${AWS::StackName}-PrivateSubnet2-ID"
+      
+  SSMInstanceRoleArn:
+    Description: ARN of the SSM instance role
+    Value: !GetAtt SSMInstanceRole.Arn
+    Export:
+      Name: !Sub "${AWS::StackName}-SSMInstanceRole-ARN"
+      
+  SSMInstanceProfileArn:
+    Description: ARN of the SSM instance profile
+    Value: !GetAtt SSMInstanceProfile.Arn
+    Export:
+      Name: !Sub "${AWS::StackName}-SSMInstanceProfile-ARN"
+      
+  DatabaseSecurityGroupId:
+    Description: ID of the database security group
+    Value: !Ref DatabaseSecurityGroup
+    Export:
+      Name: !Sub "${AWS::StackName}-DatabaseSG-ID"
+      
+  SSMEndpointSecurityGroupId:
+    Description: ID of the SSM endpoint security group
+    Value: !Ref SSMEndpointSecurityGroup
+    Export:
+      Name: !Sub "${AWS::StackName}-SSMEndpointSG-ID"
+      
+  KeyPairName:
+    Condition: CreateKeyPair
+    Description: Name of the created key pair
+    Value: !Ref SSMKeyPair
+    Export:
+      Name: !Sub "${AWS::StackName}-KeyPair-Name"
