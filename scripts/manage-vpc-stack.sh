@@ -65,7 +65,7 @@ create_stack() {
             ParameterKey=PrivateSubnet2Cidr,ParameterValue="$private2_cidr" \
             ParameterKey=KeyPairName,ParameterValue="$key_name" \
             ParameterKey=SSHPublicKey,ParameterValue="$ssh_key" \
-        --capabilities CAPABILITY_IAM \
+        --capabilities CAPABILITY_NAMED_IAM \
         --region "$REGION"
     
     if [ $? -eq 0 ]; then
@@ -144,7 +144,7 @@ update_stack() {
             ParameterKey=PrivateSubnet2Cidr,ParameterValue="$private2_cidr" \
             ParameterKey=KeyPairName,ParameterValue="$key_name" \
             ParameterKey=SSHPublicKey,ParameterValue="$ssh_key" \
-        --capabilities CAPABILITY_IAM \
+        --capabilities CAPABILITY_NAMED_IAM \
         --region "$REGION"
     
     if [ $? -eq 0 ]; then

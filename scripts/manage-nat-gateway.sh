@@ -55,7 +55,7 @@ create_nat_stack() {
         --template-body "file://$TEMPLATE_FILE" \
         --parameters ParameterKey=VPCStackName,ParameterValue="$VPC_STACK_NAME" \
         --region "$REGION" \
-        --capabilities CAPABILITY_IAM
+        --capabilities CAPABILITY_NAMED_IAM
     
     if [ $? -eq 0 ]; then
         print_success "NAT Gateway stack creation initiated."
