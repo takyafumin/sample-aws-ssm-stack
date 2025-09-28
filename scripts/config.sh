@@ -13,6 +13,7 @@ ENVIRONMENT_NAME="sample-ssm"
 # Individual stack names
 VPC_STACK_NAME="${ENVIRONMENT_NAME}-vpc"
 NAT_STACK_NAME="${ENVIRONMENT_NAME}-nat"
+EC2_STACK_NAME="${ENVIRONMENT_NAME}-ec2"
 
 # ========================================
 # AWS CONFIGURATION
@@ -28,6 +29,7 @@ AWS_REGION="ap-northeast-1"
 # CloudFormation template paths (relative to scripts directory)
 VPC_TEMPLATE_FILE="../templates/vpc-ssm-template.yaml"
 NAT_TEMPLATE_FILE="../templates/nat-gateway-template.yaml"
+EC2_TEMPLATE_FILE="../templates/ec2-ssm-template.yaml"
 
 # ========================================
 # COLORS FOR OUTPUT

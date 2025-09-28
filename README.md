@@ -1,207 +1,200 @@
 # AWS SSM Stack 管理
 
-このプロジェクトでは、AWS Systems Manager (SSM) 環境を構築し、NAT Gateway を別のCloudFormationスタックとして管理することで、必要に応じて追加・削除できるようにしています。
+AWS Systems Manager (SSM) を使用してEC2インスタンスにセキュアにアクセスできる環境を構築・管理するプロジェクトです。
+3つの独立したCloudFormationスタック（VPC、EC2、NAT Gateway）で構成され、SSH鍵不要でセキュアな接続を実現します。
+必要に応じて各スタックを個別に作成・削除でき、コスト効率的なインフラ管理が可能です。
 
-## ファイル構成
+## 前提条件
 
-```
-sample-aws-ssm-stack/
-├── templates/
-│   ├── vpc-ssm-template.yaml       # メインのSSM環境テンプレート（VPC、サブネット、エンドポイント等）
-│   └── nat-gateway-template.yaml   # NAT Gateway専用テンプレート
-├── scripts/
-│   ├── config.sh                   # 共通設定ファイル
-│   ├── manage-vpc-stack.sh         # VPCスタック管理用スクリプト
-│   └── manage-nat-gateway.sh       # NAT Gateway管理用スクリプト
-└── README.md                       # このファイル
-```
+### 必須要件
+- **AWS CLI**: バージョン 2.x 以上がインストールされていること
+  - `aws --version` で確認
+  - [AWS CLI インストールガイド](https://docs.aws.amazon.com/ja_jp/cli/latest/userguide/getting-started-install.html)
+- **Session Manager Plugin**: AWS CLIのSession Manager プラグインがインストールされていること
+  - `session-manager-plugin` で確認
+  - [Session Manager Plugin インストールガイド](https://docs.aws.amazon.com/ja_jp/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html)
 
-## スタック管理のメリット
+### AWS設定
+- **認証情報の設定**: AWS CLI が適切に設定されていること
+  - `aws configure` または環境変数、IAMロールでの認証設定
+  - `aws sts get-caller-identity` で認証状態を確認
+- **必要なIAMアクセス権限**:
+  - CloudFormation: スタックの作成・更新・削除
+  - EC2: VPC、サブネット、セキュリティグループ、インスタンス、NAT Gateway の管理
+  - IAM: EC2インスタンス用のロール・ポリシー作成
+  - Systems Manager: SSM関連リソースの管理
 
-### 別スタック管理の利点
-- **独立したライフサイクル**: 他のリソースに影響せずにNAT Gatewayを追加・削除可能
-- **一元設定管理**: `config.sh`で全スタックの設定を統一管理
-- **コスト管理**: NAT Gatewayのみの削除でコスト削減が簡単
-- **運用の柔軟性**: 開発環境では削除、本番環境では常時稼働といった使い分けが可能
+### 環境
+- **オペレーティングシステム**: macOS、Linux、Windows（WSL）
+- **Shell**: bash または zsh
+- **権限**: スクリプトの実行権限 (`chmod +x scripts/*.sh`)
 
-### 共通設定ファイルの利点
-- **設定の統一**: スタック名、リージョン、テンプレートパスを一元管理
-- **整合性の確保**: 複数のスクリプト間でのスタック名の不整合を防止
-- **メンテナンス性向上**: 設定変更は一箇所で完結
-- **デバッグ改善**: 統一されたエラーハンドリングとログ表示
+### 推奨設定
+- **AWS リージョン**: 使用するリージョンを `aws configure set region <region>` で設定
+- **デフォルトVPC**: 本プロジェクトは独自VPCを作成するため、デフォルトVPCは不要
 
-### コスト削減効果
-- NAT Gateway: 約$32.40/月の節約（削除時）
-- データ処理料金も削除により発生しない
+## 使い方
 
-## セットアップ手順
+このプロジェクトでは3つの管理スクリプトを提供しており、それぞれ独立したCloudFormationスタックを管理します。
 
-### 1. 前提条件
-- AWS CLI がインストール・設定済み
-- 適切なIAM権限（CloudFormation、EC2、IAMの操作権限）
-- メインのVPCスタックが既にデプロイ済み
+### 基本の流れ
 
-### 2. 設定の確認・変更
-共通設定ファイル `scripts/config.sh` で全スタックの設定を管理：
+1. **VPCスタックの作成** (必須)
+2. **EC2スタックの作成** (必須)  
+3. **NAT Gatewayスタックの作成** (オプション - インターネットアクセスが必要な場合)
+
+### スクリプト実行前の準備
 
 ```bash
-# 環境名（全スタックの接頭辞として使用）
-ENVIRONMENT_NAME="sample-ssm"
-
-# 各スタック名（自動生成）
-VPC_STACK_NAME="${ENVIRONMENT_NAME}-vpc"    # sample-ssm-vpc
-NAT_STACK_NAME="${ENVIRONMENT_NAME}-nat"    # sample-ssm-nat
-
-# AWSリージョン
-AWS_REGION="ap-northeast-1"
-```
-
-設定を変更する場合は、`config.sh`を編集するだけで全スクリプトに反映されます。
-
-## 使用方法
-
-### VPCスタックの管理
-
-#### VPC環境の作成
-```bash
+# スクリプトディレクトリに移動
 cd scripts
+
+# 実行権限を付与
+chmod +x *.sh
+```
+
+### 1. VPCスタック管理
+
+VPCスタックは最初に作成する必要があります。
+
+```bash
+# VPCスタックを作成
 ./manage-vpc-stack.sh create
-```
 
-#### VPCスタックの更新
-```bash
+# スタック状態を確認
+./manage-vpc-stack.sh status
+
+# スタックを更新
 ./manage-vpc-stack.sh update
-```
 
-#### VPCスタックの削除
-```bash
+# スタックを削除
 ./manage-vpc-stack.sh delete
 ```
 
-#### ステータス確認
+**パラメータの入力例:**
+```
+Environment Name (default: Sample-SSM): MyProject
+VPC CIDR (default: 10.0.0.0/16): [Enter]
+Public Subnet CIDR (default: 10.0.0.0/20): [Enter]  
+Private Subnet 1 CIDR (default: 10.0.128.0/20): [Enter]
+Private Subnet 2 CIDR (default: 10.0.144.0/20): [Enter]
+```
+
+### 2. EC2スタック管理
+
+EC2インスタンスとSSM関連のリソースを管理します。
+
 ```bash
+# EC2スタックを作成
+./manage-ec2-stack.sh create
+
+# スタック状態を確認
+./manage-ec2-stack.sh status
+
+# EC2インスタンスにSSM経由で接続
+./manage-ec2-stack.sh connect
+
+# スタックを更新
+./manage-ec2-stack.sh update
+
+# スタックを削除
+./manage-ec2-stack.sh delete
+```
+
+**パラメータの入力例:**
+```
+Instance Type (default: t3.micro): [Enter]
+Key Pair Name (optional): [Enter] # SSH鍵不要のためスキップ可能
+```
+
+### 3. NAT Gatewayスタック管理（オプション）
+
+プライベートサブネットからインターネットアクセスが必要な場合のみ作成します。
+
+```bash
+# NAT Gatewayスタックを作成
+./manage-nat-gateway.sh create
+
+# スタック状態を確認
+./manage-nat-gateway.sh status
+
+# スタックを削除
+./manage-nat-gateway.sh delete
+```
+
+### 設定のカスタマイズ
+
+デフォルト設定を変更したい場合は、`scripts/config.sh` を編集してください：
+
+```bash
+# config.shの編集例
+vim scripts/config.sh
+```
+
+**主要な設定項目:**
+- `ENVIRONMENT_NAME`: 環境名のプレフィックス
+- `AWS_REGION`: AWSリージョン
+- `VPC_STACK_NAME`: VPCスタック名
+- `EC2_STACK_NAME`: EC2スタック名
+- `NAT_STACK_NAME`: NAT Gatewayスタック名
+
+### 全スタックの一括操作例
+
+```bash
+# 1. 全環境を構築
+./manage-vpc-stack.sh create
+./manage-ec2-stack.sh create
+./manage-nat-gateway.sh create
+
+# 2. 状態確認
+./manage-vpc-stack.sh status
+./manage-ec2-stack.sh status
+./manage-nat-gateway.sh status
+
+# 3. EC2に接続してテスト
+./manage-ec2-stack.sh connect
+
+# 4. 必要に応じて削除（逆順で削除）
+./manage-nat-gateway.sh delete
+./manage-ec2-stack.sh delete
+./manage-vpc-stack.sh delete
+```
+
+### トラブルシューティング
+
+#### よくある問題と解決方法
+
+**1. AWS認証エラー**
+```bash
+# 認証状態を確認
+aws sts get-caller-identity
+
+# 必要に応じて再設定
+aws configure
+```
+
+**2. Session Manager Pluginエラー**
+```bash
+# Session Manager Pluginの確認
+session-manager-plugin
+
+# macOSでのインストール
+brew install --cask session-manager-plugin
+```
+
+**3. スタック作成に失敗する場合**
+```bash
+# CloudFormationコンソールでエラーの詳細を確認
+# または、スクリプトで状態確認
 ./manage-vpc-stack.sh status
 ```
 
-### NAT Gateway の管理
+**4. IAM権限不足**
+- CloudFormation、EC2、IAM、Systems Managerの権限が必要です
+- AWS管理者にAdministratorAccess または必要な個別権限の付与を依頼してください
 
-### NAT Gateway の作成
-```bash
-cd scripts
-./manage-nat-gateway.sh create
-```
+### コスト管理
 
-### NAT Gateway の削除
-```bash
-cd scripts
-./manage-nat-gateway.sh delete
-```
-
-### ステータス確認
-```bash
-./manage-nat-gateway.sh status
-```
-
-### コスト見積もり表示
-```bash
-./manage-nat-gateway.sh cost
-```
-
-## 運用パターン例
-
-### パターン1: 初回環境構築
-```bash
-# 1. VPC環境の作成
-./manage-vpc-stack.sh create
-
-# 2. NAT Gateway の作成（必要に応じて）
-./manage-nat-gateway.sh create
-```
-
-### パターン2: 開発環境でのコスト削減
-```bash
-# 開発作業開始時
-./manage-nat-gateway.sh create
-
-# 作業終了時（コスト削減のため）
-./manage-nat-gateway.sh delete
-```
-
-### パターン3: 開発環境でのコスト削減
-```bash
-# 平日の業務時間外や週末にNAT Gatewayを削除
-# cron等で自動化も可能
-./manage-nat-gateway.sh delete
-
-# 翌営業日に再作成
-./manage-nat-gateway.sh create
-```
-
-### パターン4: 環境別運用
-- **本番環境**: NAT Gateway常時稼働
-- **ステージング環境**: 必要時のみ作成
-- **開発環境**: 開発作業時のみ作成
-
-## 注意事項
-
-### NAT Gateway削除時の影響
-- プライベートサブネット内のEC2インスタンスからインターネットアクセス不可
-- yum/apt等のパッケージ更新ができなくなる
-- 外部APIへのアクセスができなくなる
-
-### 削除前の確認事項
-1. プライベートサブネットでインターネットアクセスを必要とするアプリケーションの停止
-2. 実行中のバックアップやデータ同期処理の完了確認
-3. 監視システムへの影響確認
-
-### セキュリティ
-- NAT Gatewayが削除されても、VPC Endpointsは継続利用可能
-- SSM接続は VPC Endpoints経由で可能
-
-## トラブルシューティング
-
-### よくあるエラー
-
-#### 1. 設定ファイルが見つからない
-```
-config.sh: No such file or directory
-```
-**対処法**: scriptsディレクトリから実行していることを確認
-
-#### 2. VPCスタックが見つからない
-```
-[ERROR] VPC stack 'sample-ssm-vpc' does not exist.
-```
-**対処法**: VPCスタック名が正しいか確認、または先にVPCスタックをデプロイ
-
-#### 3. NAT Gatewayスタックが既に存在
-```
-[WARNING] NAT Gateway stack already exists.
-```
-**対処法**: 既存スタックを削除してから再作成、または`status`コマンドで確認
-
-#### 4. 権限不足
-```
-[ERROR] AWS CLI is not configured.
-```
-**対処法**: `aws configure`で認証情報を設定、適切なIAM権限を付与
-
-### ログの確認
-AWS CloudFormationのイベント履歴で詳細なエラー内容を確認できます：
-
-```bash
-aws cloudformation describe-stack-events --stack-name sample-ssm-nat
-```
-
-## コスト最適化のベストプラクティス
-
-1. **監視の設定**: CloudWatch Alarms でNAT Gatewayの使用状況を監視
-2. **定期レビュー**: 月次でNAT Gatewayの利用状況とコストをレビュー
-3. **自動化**: 定期的な作成・削除をスケジュール実行
-4. **タグ付け**: コスト管理のためのタグを適切に設定
-
-## 参考情報
-
-- [AWS NAT Gateway 料金](https://aws.amazon.com/jp/vpc/pricing/)
-- [CloudFormation NAT Gateway リファレンス](https://docs.aws.amazon.com/ja_jp/AWSCloudFormation/latest/UserGuide/aws-resource-ec2-natgateway.html)
-- [VPC Endpoints との使い分け](https://docs.aws.amazon.com/ja_jp/vpc/latest/userguide/vpc-endpoints.html)
+- **NAT Gateway**: 時間課金のため、不要時は削除することを推奨
+- **EC2インスタンス**: t3.microはAWS無料利用枠の対象（条件あり）
+- **その他のリソース**: VPC関連リソース（サブネット、ルートテーブル等）は基本的に無料

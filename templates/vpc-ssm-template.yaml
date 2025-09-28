@@ -571,6 +571,12 @@ Outputs:
     Export:
       Name: !Sub "${AWS::StackName}-PublicSubnet-ID"
       
+  PrivateSubnet1Id:
+    Description: ID of the first private subnet
+    Value: !Ref PrivateSubnet1
+    Export:
+      Name: !Sub "${AWS::StackName}-PrivateSubnet1-ID"
+      
   PrivateRouteTable1Id:
     Description: ID of the first private route table
     Value: !Ref PrivateRouteTable1

@@ -1,0 +1,396 @@
+---
+# CloudFormation Template for EC2 Instances with SSM Connectivity
+# This template creates EC2 instances in private subnets that can be accessed via AWS Systems Manager (SSM)
+
+Metadata:
+  AWSToolsMetrics:
+    IaC_Generator: "arn:aws:cloudformation:ap-northeast-1:958457953221:generatedTemplate/ec2-ssm-template"
+
+# ========================================
+# PARAMETERS SECTION
+# ========================================
+Parameters:
+  EnvironmentName:
+    Type: String
+    Description: Name prefix for all resources
+    Default: Sample-SSM
+    
+  VPCStackName:
+    Type: String
+    Description: Name of the VPC stack to import values from
+    Default: sample-ssm-vpc
+    
+  InstanceType:
+    Type: String
+    Description: EC2 instance type
+    Default: t3.micro
+    AllowedValues:
+      - t3.micro
+      - t3.small
+      - t3.medium
+      - t3.large
+      - t3a.micro
+      - t3a.small
+      - t3a.medium
+      - t3a.large
+      
+  ImageId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Description: Latest Amazon Linux 2 AMI ID
+    Default: /aws/service/ami-amazon-linux-latest/amzn2-ami-hvm-x86_64-gp2
+    
+  KeyPairName:
+    Type: String
+    Description: Name of the EC2 Key Pair (optional - SSM Session Manager doesn't require SSH keys)
+    Default: ""
+    
+  NumberOfInstances:
+    Type: Number
+    Description: Number of EC2 instances to create
+    Default: 1
+    MinValue: 1
+    MaxValue: 5
+    
+  SubnetSelection:
+    Type: String
+    Description: Which private subnet(s) to use for instances
+    Default: PrivateSubnet1
+    AllowedValues:
+      - PrivateSubnet1
+      - PrivateSubnet2
+      - Both
+
+# ========================================
+# MAPPINGS SECTION
+# ========================================
+Mappings:
+  RegionMap:
+    us-east-1:
+      CloudWatchServiceName: com.amazonaws.us-east-1.logs
+    us-west-1:
+      CloudWatchServiceName: com.amazonaws.us-west-1.logs
+    us-west-2:
+      CloudWatchServiceName: com.amazonaws.us-west-2.logs
+    ap-northeast-1:
+      CloudWatchServiceName: com.amazonaws.ap-northeast-1.logs
+    ap-southeast-1:
+      CloudWatchServiceName: com.amazonaws.ap-southeast-1.logs
+    eu-west-1:
+      CloudWatchServiceName: com.amazonaws.eu-west-1.logs
+
+# ========================================
+# CONDITIONS SECTION
+# ========================================
+Conditions:
+  HasKeyPair: !Not [!Equals [!Ref KeyPairName, ""]]
+  UsePrivateSubnet1: !Or [!Equals [!Ref SubnetSelection, "PrivateSubnet1"], !Equals [!Ref SubnetSelection, "Both"]]
+  UsePrivateSubnet2: !Or [!Equals [!Ref SubnetSelection, "PrivateSubnet2"], !Equals [!Ref SubnetSelection, "Both"]]
+  UseBothSubnets: !Equals [!Ref SubnetSelection, "Both"]
+  CreateMultipleInstances: !Not [!Equals [!Ref NumberOfInstances, 1]]
+
+# ========================================
+# RESOURCES SECTION
+# ========================================
+Resources:
+
+  # ========================================
+  # IAM Role for EC2 instances to access SSM
+  # ========================================
+  EC2SSMRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${EnvironmentName}-EC2-SSM-Role"
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+        - arn:aws:iam::aws:policy/CloudWatchAgentServerPolicy
+      Policies:
+        - PolicyName: EC2CloudWatchLogs
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogGroup
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                  - logs:DescribeLogStreams
+                Resource: !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:*"
+      Tags:
+        - Key: Name
+          Value: !Sub "${EnvironmentName}-EC2-SSM-Role"
+        - Key: Environment
+          Value: !Ref EnvironmentName
+
+  # ========================================
+  # Instance Profile
+  # ========================================
+  EC2InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      InstanceProfileName: !Sub "${EnvironmentName}-EC2-Instance-Profile"
+      Roles:
+        - !Ref EC2SSMRole
+
+  # ========================================
+  # Security Group for EC2 instances
+  # ========================================
+  EC2SecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: !Sub "${EnvironmentName}-EC2-SG"
+      GroupDescription: Security group for EC2 instances accessible via SSM
+      VpcId:
+        Fn::ImportValue: !Sub "${VPCStackName}-VPC-ID"
+      SecurityGroupIngress:
+        # Allow HTTPS traffic for SSM endpoints (if needed)
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          SourceSecurityGroupId:
+            Fn::ImportValue: !Sub "${VPCStackName}-SSMEndpointSG-ID"
+          Description: HTTPS from VPC Endpoint Security Group
+      SecurityGroupEgress:
+        # Allow all outbound traffic (can be restricted based on requirements)
+        - IpProtocol: -1
+          CidrIp: 0.0.0.0/0
+          Description: All outbound traffic
+      Tags:
+        - Key: Name
+          Value: !Sub "${EnvironmentName}-EC2-SG"
+        - Key: Environment
+          Value: !Ref EnvironmentName
+
+  # ========================================
+  # CloudWatch Log Group
+  # ========================================
+  EC2LogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/ec2/${EnvironmentName}"
+      RetentionInDays: 14
+      Tags:
+        - Key: Name
+          Value: !Sub "${EnvironmentName}-EC2-LogGroup"
+        - Key: Environment
+          Value: !Ref EnvironmentName
+
+  # ========================================
+  # EC2 Launch Template
+  # ========================================
+  EC2LaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateName: !Sub "${EnvironmentName}-EC2-LaunchTemplate"
+      LaunchTemplateData:
+        ImageId: !Ref ImageId
+        InstanceType: !Ref InstanceType
+        KeyName: !If [HasKeyPair, !Ref KeyPairName, !Ref "AWS::NoValue"]
+        IamInstanceProfile:
+          Name: !Ref EC2InstanceProfile
+        SecurityGroupIds:
+          - !Ref EC2SecurityGroup
+        UserData:
+          Fn::Base64: !Sub |
+            #!/bin/bash
+            yum update -y
+            
+            # Install CloudWatch agent
+            wget https://s3.amazonaws.com/amazoncloudwatch-agent/amazon_linux/amd64/latest/amazon-cloudwatch-agent.rpm
+            rpm -U ./amazon-cloudwatch-agent.rpm
+            
+            # Configure CloudWatch agent
+            cat > /opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json << 'EOF'
+            {
+              "agent": {
+                "metrics_collection_interval": 60,
+                "run_as_user": "root"
+              },
+              "logs": {
+                "logs_collected": {
+                  "files": {
+                    "collect_list": [
+                      {
+                        "file_path": "/var/log/messages",
+                        "log_group_name": "/aws/ec2/${EnvironmentName}",
+                        "log_stream_name": "{instance_id}/var/log/messages"
+                      },
+                      {
+                        "file_path": "/var/log/secure",
+                        "log_group_name": "/aws/ec2/${EnvironmentName}",
+                        "log_stream_name": "{instance_id}/var/log/secure"
+                      }
+                    ]
+                  }
+                }
+              },
+              "metrics": {
+                "namespace": "CWAgent",
+                "metrics_collected": {
+                  "cpu": {
+                    "measurement": [
+                      "cpu_usage_idle",
+                      "cpu_usage_iowait",
+                      "cpu_usage_user",
+                      "cpu_usage_system"
+                    ],
+                    "metrics_collection_interval": 60
+                  },
+                  "disk": {
+                    "measurement": [
+                      "used_percent"
+                    ],
+                    "metrics_collection_interval": 60,
+                    "resources": [
+                      "*"
+                    ]
+                  },
+                  "diskio": {
+                    "measurement": [
+                      "io_time"
+                    ],
+                    "metrics_collection_interval": 60,
+                    "resources": [
+                      "*"
+                    ]
+                  },
+                  "mem": {
+                    "measurement": [
+                      "mem_used_percent"
+                    ],
+                    "metrics_collection_interval": 60
+                  }
+                }
+              }
+            }
+            EOF
+            
+            # Start CloudWatch agent
+            /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl -a fetch-config -m ec2 -s -c file:/opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json
+            
+            # Install additional useful tools
+            yum install -y htop tree git
+            
+            # Create a sample application user
+            useradd -m -s /bin/bash appuser
+            
+            # Set hostname for identification
+            hostnamectl set-hostname "${EnvironmentName}-instance-$(curl -s http://169.254.169.254/latest/meta-data/instance-id)"
+            
+            # Signal that the instance is ready
+            /opt/aws/bin/cfn-signal -e $? --stack ${AWS::StackName} --resource EC2Instance1 --region ${AWS::Region} || true
+        TagSpecifications:
+          - ResourceType: instance
+            Tags:
+              - Key: Name
+                Value: !Sub "${EnvironmentName}-EC2-Instance"
+              - Key: Environment
+                Value: !Ref EnvironmentName
+              - Key: ManagedBy
+                Value: CloudFormation
+          - ResourceType: volume
+            Tags:
+              - Key: Name
+                Value: !Sub "${EnvironmentName}-EC2-Volume"
+              - Key: Environment
+                Value: !Ref EnvironmentName
+
+  # ========================================
+  # EC2 Instance 1 (Primary Instance)
+  # ========================================
+  EC2Instance1:
+    Type: AWS::EC2::Instance
+    Properties:
+      LaunchTemplate:
+        LaunchTemplateId: !Ref EC2LaunchTemplate
+        Version: !GetAtt EC2LaunchTemplate.LatestVersionNumber
+      SubnetId: !If
+        - UsePrivateSubnet1
+        - Fn::ImportValue: !Sub "${VPCStackName}-PrivateSubnet1-ID"
+        - Fn::ImportValue: !Sub "${VPCStackName}-PrivateSubnet2-ID"
+      Tags:
+        - Key: Name
+          Value: !Sub "${EnvironmentName}-Instance-1"
+        - Key: Environment
+          Value: !Ref EnvironmentName
+        - Key: InstanceNumber
+          Value: "1"
+    CreationPolicy:
+      ResourceSignal:
+        Count: 1
+        Timeout: PT15M
+
+  # ========================================
+  # Additional EC2 Instance (if NumberOfInstances > 1)
+  # ========================================
+  EC2Instance2:
+    Type: AWS::EC2::Instance
+    Condition: CreateMultipleInstances
+    Properties:
+      LaunchTemplate:
+        LaunchTemplateId: !Ref EC2LaunchTemplate
+        Version: !GetAtt EC2LaunchTemplate.LatestVersionNumber
+      SubnetId: !If
+        - UseBothSubnets
+        - Fn::ImportValue: !Sub "${VPCStackName}-PrivateSubnet2-ID"
+        - !If
+          - UsePrivateSubnet1
+          - Fn::ImportValue: !Sub "${VPCStackName}-PrivateSubnet1-ID"
+          - Fn::ImportValue: !Sub "${VPCStackName}-PrivateSubnet2-ID"
+      Tags:
+        - Key: Name
+          Value: !Sub "${EnvironmentName}-Instance-2"
+        - Key: Environment
+          Value: !Ref EnvironmentName
+        - Key: InstanceNumber
+          Value: "2"
+
+# ========================================
+# OUTPUTS SECTION
+# ========================================
+Outputs:
+  EC2Instance1Id:
+    Description: Instance ID of the first EC2 instance
+    Value: !Ref EC2Instance1
+    Export:
+      Name: !Sub "${AWS::StackName}-EC2Instance1-ID"
+      
+  EC2Instance2Id:
+    Condition: CreateMultipleInstances
+    Description: Instance ID of the second EC2 instance
+    Value: !Ref EC2Instance2
+    Export:
+      Name: !Sub "${AWS::StackName}-EC2Instance2-ID"
+      
+  EC2SecurityGroupId:
+    Description: Security Group ID for EC2 instances
+    Value: !Ref EC2SecurityGroup
+    Export:
+      Name: !Sub "${AWS::StackName}-EC2-SG-ID"
+      
+  EC2IAMRole:
+    Description: IAM Role ARN for EC2 instances
+    Value: !GetAtt EC2SSMRole.Arn
+    Export:
+      Name: !Sub "${AWS::StackName}-EC2-IAM-Role-ARN"
+      
+  CloudWatchLogGroup:
+    Description: CloudWatch Log Group name for EC2 instances
+    Value: !Ref EC2LogGroup
+    Export:
+      Name: !Sub "${AWS::StackName}-EC2-LogGroup-Name"
+      
+  SSMConnectionCommand1:
+    Description: AWS CLI command to connect to Instance 1 via SSM
+    Value: !Sub "aws ssm start-session --target ${EC2Instance1} --region ${AWS::Region}"
+    
+  SSMConnectionCommand2:
+    Condition: CreateMultipleInstances
+    Description: AWS CLI command to connect to Instance 2 via SSM
+    Value: !Sub "aws ssm start-session --target ${EC2Instance2} --region ${AWS::Region}"
